@@ -26,6 +26,16 @@
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Paper Trail needs access to your Desktop folder when selected as a library or watch folder.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Paper Trail needs access to your Documents folder to organize and file your documents.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Paper Trail needs access to your Downloads folder when selected as a watch folder for incoming PDFs and scans.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Paper Trail needs access to network volumes to organize your filing cabinet stored on a NAS.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Paper Trail needs access to removable volumes when storing your filing cabinet on external drives.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

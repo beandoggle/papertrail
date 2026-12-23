@@ -30,6 +30,8 @@ public final class AppState {
 
     public var watchFolderURL: URL?
     private var watchMonitor: WatchFolderMonitor?
+    private var activeLibraryScopedURL: URL?
+    private var activeWatchScopedURL: URL?
 
     // UI Modal / Progress State
     public var isBusy: Bool = false
@@ -162,8 +164,16 @@ public final class AppState {
     // MARK: - Library Lifecycle
 
     public func restoreLastLibraryIfAvailable() {
-        guard library == nil,
-              let path = UserDefaults.standard.string(forKey: Self.lastLibraryKey),
+        guard library == nil else { return }
+
+        if let bookmarkedURL = SecurityScopedBookmarkStore.resolveLastLibrary() {
+            Task {
+                await openLibraryDirectly(at: bookmarkedURL)
+            }
+            return
+        }
+
+        guard let path = UserDefaults.standard.string(forKey: Self.lastLibraryKey),
               FileManager.default.fileExists(atPath: path) else {
             return
         }
@@ -175,8 +185,9 @@ public final class AppState {
     public func handleOpenedURL(_ url: URL) {
         if url.pathExtension.lowercased() == PaperTrailConstants.databaseExtension {
             let folderURL = url.deletingLastPathComponent()
+            let resolved = SecurityScopedBookmarkStore.resolveSavedLibraryBookmark(for: folderURL) ?? folderURL
             Task {
-                await openLibraryDirectly(at: folderURL)
+                await openLibraryDirectly(at: resolved)
             }
         } else if url.hasDirectoryPath {
             Task {
@@ -244,19 +255,31 @@ public final class AppState {
             busyMessage = ""
         }
 
+        let targetURL = SecurityScopedBookmarkStore.resolveSavedLibraryBookmark(for: folderURL) ?? folderURL
+        let startedLibraryScope = targetURL.startAccessingSecurityScopedResource()
+
         do {
             watchMonitor?.stop()
             watchMonitor = nil
+            stopWatchSecurityScope()
+            stopLibrarySecurityScope()
+            if startedLibraryScope {
+                activeLibraryScopedURL = targetURL
+            }
 
-            let lib = try PaperTrailLibrary(rootURL: folderURL)
+            let lib = try PaperTrailLibrary(rootURL: targetURL)
             let records = try await lib.reconcileWithFilesystem()
             self.library = lib
             self.libraryRootURL = lib.rootURL
             self.allRecords = records
             UserDefaults.standard.set(lib.rootURL.path, forKey: Self.lastLibraryKey)
+            SecurityScopedBookmarkStore.saveLibraryBookmark(for: targetURL)
 
-            if let watchPath = try await lib.database.setting(forKey: "watchFolderPath"),
-               FileManager.default.fileExists(atPath: watchPath) {
+            if let bookmarkedWatch = SecurityScopedBookmarkStore.resolveWatchBookmark(for: lib.rootURL),
+               FileManager.default.fileExists(atPath: bookmarkedWatch.path) {
+                startWatchFolder(at: bookmarkedWatch)
+            } else if let watchPath = try await lib.database.setting(forKey: "watchFolderPath"),
+                      FileManager.default.fileExists(atPath: watchPath) {
                 startWatchFolder(at: URL(fileURLWithPath: watchPath))
             } else {
                 watchFolderURL = nil
@@ -264,6 +287,9 @@ public final class AppState {
 
             normalizeSelection()
         } catch {
+            if startedLibraryScope && activeLibraryScopedURL != targetURL {
+                targetURL.stopAccessingSecurityScopedResource()
+            }
             errorMessage = error.localizedDescription
         }
     }
@@ -289,23 +315,39 @@ public final class AppState {
     public func setWatchFolder(_ url: URL?) async {
         guard let library else { return }
         try? await library.database.setSetting(url?.path, forKey: "watchFolderPath")
+        SecurityScopedBookmarkStore.saveWatchBookmark(for: url, libraryRootURL: library.rootURL)
         if let url {
             startWatchFolder(at: url)
         } else {
             watchMonitor?.stop()
             watchMonitor = nil
+            stopWatchSecurityScope()
             watchFolderURL = nil
         }
     }
 
     private func startWatchFolder(at url: URL) {
         watchMonitor?.stop()
+        stopWatchSecurityScope()
+        if url.startAccessingSecurityScopedResource() {
+            activeWatchScopedURL = url
+        }
         watchFolderURL = url
         let monitor = WatchFolderMonitor(folderURL: url) { [weak self] newFiles in
             await self?.runWatchFolderImport(newFiles)
         }
         monitor.start(scanExistingOnStart: false)
         self.watchMonitor = monitor
+    }
+
+    private func stopLibrarySecurityScope() {
+        activeLibraryScopedURL?.stopAccessingSecurityScopedResource()
+        activeLibraryScopedURL = nil
+    }
+
+    private func stopWatchSecurityScope() {
+        activeWatchScopedURL?.stopAccessingSecurityScopedResource()
+        activeWatchScopedURL = nil
     }
 
     private func runWatchFolderImport(_ urls: [URL]) async {

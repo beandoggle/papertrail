@@ -125,6 +125,38 @@ final class OCRAndOrganizerTests: XCTestCase {
         XCTAssertEqual(forced.ocrSource, .visionForced)
     }
 
+    func testOversizedScannerMediaBoxPDFDoesNotFailOCR() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let pngURL = tempDir.appendingPathComponent("receipt.png")
+        try renderTestReceiptPNG(to: pngURL)
+        guard let imgSource = CGImageSourceCreateWithURL(pngURL as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(imgSource, 0, nil) else {
+            XCTFail("Failed to load test PNG")
+            return
+        }
+
+        // Simulate a 300-DPI scanner PDF that wrote pixel dimensions as PDF points (2550 x 3300).
+        let hugePDF = tempDir.appendingPathComponent("scanner_huge_mediabox.pdf")
+        var hugeBox = CGRect(x: 0, y: 0, width: 2550, height: 3300)
+        guard let ctx = CGContext(hugePDF as CFURL, mediaBox: &hugeBox, nil) else {
+            XCTFail("Failed to create PDF context")
+            return
+        }
+        ctx.beginPDFPage(nil)
+        ctx.draw(cgImage, in: hugeBox)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let library = try PaperTrailLibrary(rootURL: tempDir.appendingPathComponent("Lib"))
+        let summary = await library.importFiles([hugePDF], moveSource: false)
+        XCTAssertTrue(summary.failures.isEmpty, "Failures: \(summary.failures)")
+        let imported = try XCTUnwrap(summary.importedRecords.first)
+        XCTAssertTrue(imported.ocrText.uppercased().contains("COSTCO"))
+    }
+
     private func renderTestReceiptPNG(to url: URL) throws {
         let width = 800
         let height = 1000

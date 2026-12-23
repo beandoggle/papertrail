@@ -330,9 +330,13 @@ public enum SearchablePDFBuilder {
     }
 
     private static func renderPage(_ page: PDFPage, uprightSize: CGSize, dpi: CGFloat) -> CGImage? {
-        let scale = dpi / 72.0
-        let width = max(Int(uprightSize.width * scale), 1)
-        let height = max(Int(uprightSize.height * scale), 1)
+        let rawScale = dpi / 72.0
+        let maxSide = max(uprightSize.width, uprightSize.height)
+        let maxAllowedScale = maxSide > 0 ? (VisionOCRService.maxOCRPixelDimension / maxSide) : rawScale
+        let scale = min(rawScale, maxAllowedScale)
+
+        let width = max(Int((uprightSize.width * scale).rounded()), 1)
+        let height = max(Int((uprightSize.height * scale).rounded()), 1)
 
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
@@ -342,7 +346,7 @@ public enum SearchablePDFBuilder {
                 bitsPerComponent: 8,
                 bytesPerRow: 0,
                 space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
               ) else {
             return nil
         }
